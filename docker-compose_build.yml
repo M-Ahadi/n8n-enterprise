@@ -11,6 +11,13 @@ services:
       - IMAGE_TAG=${IMAGE_TAG:-latest}
       - IMAGE_BASE_NAME=${IMAGE_BASE_NAME:-ghcr.io/m-ahadi/n8n-enterprise}
       - RUNNERS_IMAGE_BASE_NAME=${RUNNERS_IMAGE_BASE_NAME:-ghcr.io/m-ahadi/runners}
+      - DOCKER_BUILD_DEBIAN=${DOCKER_BUILD_DEBIAN:-false}
+      - DOCKER_BUILD_DISTROLESS=${DOCKER_BUILD_DISTROLESS:-false}
+      - N8N_TAGS=${N8N_TAGS:-}
+      - N8N_DEBIAN_TAGS=${N8N_DEBIAN_TAGS:-}
+      - RUNNERS_TAGS=${RUNNERS_TAGS:-}
+      - RUNNERS_DEBIAN_TAGS=${RUNNERS_DEBIAN_TAGS:-}
+      - RUNNERS_DISTROLESS_TAGS=${RUNNERS_DISTROLESS_TAGS:-}
       - NODE_OPTIONS=--max-old-space-size=7168
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

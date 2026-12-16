@@ -38,7 +38,7 @@ jobs:
           VERSIONS_JSON=$(gh api \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
-            /user/packages/container/$PACKAGE_NAME/versions)
+            "/user/packages/container/$PACKAGE_NAME/versions?per_page=100")
           
           TAGS=$(echo "$VERSIONS_JSON" | jq -r '.[].metadata.container.tags[] | select(. != null)')
           
@@ -65,12 +65,21 @@ jobs:
   build-and-push:
     needs: check-release
     if: needs.check-release.outputs.release_found == 'true'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
     env:
       RELEASE: ${{ needs.check-release.outputs.RELEASE }}
+      ARCH: ${{ matrix.arch }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -107,8 +116,15 @@ jobs:
         run: |
           set -e
           echo "RELEASE=$RELEASE" > .env
-          echo "IMAGE_TAG=$RELEASE" >> .env
+          echo "IMAGE_TAG=${RELEASE}-${ARCH}" >> .env
           echo "PNPM_VERSION=$PNPM_VERSION" >> .env
+          echo "DOCKER_BUILD_DEBIAN=true" >> .env
+          echo "DOCKER_BUILD_DISTROLESS=true" >> .env
+          echo "N8N_TAGS=ghcr.io/m-ahadi/n8n-enterprise:${RELEASE}-${ARCH}" >> .env
+          echo "N8N_DEBIAN_TAGS=ghcr.io/m-ahadi/n8n-enterprise:${RELEASE}-debian-${ARCH}" >> .env
+          echo "RUNNERS_TAGS=ghcr.io/m-ahadi/runners:${RELEASE}-${ARCH}" >> .env
+          echo "RUNNERS_DEBIAN_TAGS=ghcr.io/m-ahadi/runners:${RELEASE}-debian-${ARCH}" >> .env
+          echo "RUNNERS_DISTROLESS_TAGS=ghcr.io/m-ahadi/runners:${RELEASE}-distroless-${ARCH}" >> .env
           docker compose -f docker-compose_build.yml up --build --abort-on-container-exit --exit-code-from n8n-enterprise-patcher
           docker compose -f docker-compose_build.yml down -v
         env:
@@ -118,17 +134,68 @@ jobs:
       - name: Push Docker image(s) to GHCR
         run: |
           set -e
-          docker push "ghcr.io/m-ahadi/n8n-enterprise:$RELEASE"
-          docker push "ghcr.io/m-ahadi/runners:$RELEASE"
-          
-          docker tag "ghcr.io/m-ahadi/n8n-enterprise:$RELEASE" "ghcr.io/m-ahadi/n8n-enterprise:latest"
-          docker tag "ghcr.io/m-ahadi/runners:$RELEASE" "ghcr.io/m-ahadi/runners:latest"
-          
-          docker push "ghcr.io/m-ahadi/n8n-enterprise:latest"
-          docker push "ghcr.io/m-ahadi/runners:latest"
+          docker push "ghcr.io/m-ahadi/n8n-enterprise:${RELEASE}-${ARCH}"
+          docker push "ghcr.io/m-ahadi/n8n-enterprise:${RELEASE}-debian-${ARCH}"
+          docker push "ghcr.io/m-ahadi/runners:${RELEASE}-${ARCH}"
+          docker push "ghcr.io/m-ahadi/runners:${RELEASE}-debian-${ARCH}"
+          docker push "ghcr.io/m-ahadi/runners:${RELEASE}-distroless-${ARCH}"
+
+  merge-manifests:
+    needs: [check-release, build-and-push]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      RELEASE: ${{ needs.check-release.outputs.RELEASE }}
+    steps:
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and push multi-arch manifests
+        run: |
+          set -e
+          # n8n-enterprise (Alpine)
+          docker buildx imagetools create \
+            -t "ghcr.io/m-ahadi/n8n-enterprise:${RELEASE}" \
+            -t "ghcr.io/m-ahadi/n8n-enterprise:latest" \
+            "ghcr.io/m-ahadi/n8n-enterprise:${RELEASE}-amd64" \
+            "ghcr.io/m-ahadi/n8n-enterprise:${RELEASE}-arm64"
+
+          # n8n-enterprise (Debian)
+          docker buildx imagetools create \
+            -t "ghcr.io/m-ahadi/n8n-enterprise:${RELEASE}-debian" \
+            -t "ghcr.io/m-ahadi/n8n-enterprise:latest-debian" \
+            "ghcr.io/m-ahadi/n8n-enterprise:${RELEASE}-debian-amd64" \
+            "ghcr.io/m-ahadi/n8n-enterprise:${RELEASE}-debian-arm64"
+
+          # runners (Alpine)
+          docker buildx imagetools create \
+            -t "ghcr.io/m-ahadi/runners:${RELEASE}" \
+            -t "ghcr.io/m-ahadi/runners:latest" \
+            "ghcr.io/m-ahadi/runners:${RELEASE}-amd64" \
+            "ghcr.io/m-ahadi/runners:${RELEASE}-arm64"
+
+          # runners (Debian)
+          docker buildx imagetools create \
+            -t "ghcr.io/m-ahadi/runners:${RELEASE}-debian" \
+            -t "ghcr.io/m-ahadi/runners:latest-debian" \
+            "ghcr.io/m-ahadi/runners:${RELEASE}-debian-amd64" \
+            "ghcr.io/m-ahadi/runners:${RELEASE}-debian-arm64"
+
+          # runners (Distroless)
+          docker buildx imagetools create \
+            -t "ghcr.io/m-ahadi/runners:${RELEASE}-distroless" \
+            -t "ghcr.io/m-ahadi/runners:latest-distroless" \
+            "ghcr.io/m-ahadi/runners:${RELEASE}-distroless-amd64" \
+            "ghcr.io/m-ahadi/runners:${RELEASE}-distroless-arm64"
 
   notify:
-    needs: [check-release, build-and-push]
+    needs: [check-release, merge-manifests]
     runs-on: ubuntu-latest
     env:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
