@@ -4,6 +4,8 @@ services:
     image: ollama/ollama
     container_name: ollama
     restart: always
+    environment:
+      - OLLAMA_CONTEXT_LENGTH=64000
     ports:
       - "11434:11434"
     volumes:
