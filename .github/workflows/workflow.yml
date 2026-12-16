@@ -112,7 +112,7 @@ jobs:
             echo "Using PNPM_VERSION from GitHub env: $PNPM_VERSION"
           fi
 
-      - name: Build Docker image
+      - name: Build and push Docker image(s) to GHCR
         run: |
           set -e
           echo "RELEASE=$RELEASE" > .env
@@ -125,20 +125,20 @@ jobs:
           echo "RUNNERS_TAGS=ghcr.io/m-ahadi/runners:${RELEASE}-${ARCH}" >> .env
           echo "RUNNERS_DEBIAN_TAGS=ghcr.io/m-ahadi/runners:${RELEASE}-debian-${ARCH}" >> .env
           echo "RUNNERS_DISTROLESS_TAGS=ghcr.io/m-ahadi/runners:${RELEASE}-distroless-${ARCH}" >> .env
-          docker compose -f docker-compose_build.yml up --build --abort-on-container-exit --exit-code-from n8n-enterprise-patcher
+
+          # Share host Buildx (docker-container) builder + GHCR login with the patcher container
+          # so BuildKit pushes directly to GHCR instead of going through the host's overlay2 daemon.
+          rm -rf /tmp/docker-config
+          cp -r "$HOME/.docker" /tmp/docker-config
+
+          docker compose -f docker-compose_build.yml build
+          docker compose -f docker-compose_build.yml run --rm \
+            -v /tmp/docker-config:/root/.docker \
+            n8n-enterprise-patcher
           docker compose -f docker-compose_build.yml down -v
         env:
           # --- ADDED: Pass Node memory limits to the build process ---
           NODE_OPTIONS: "--max-old-space-size=6144"
-
-      - name: Push Docker image(s) to GHCR
-        run: |
-          set -e
-          docker push "ghcr.io/m-ahadi/n8n-enterprise:${RELEASE}-${ARCH}"
-          docker push "ghcr.io/m-ahadi/n8n-enterprise:${RELEASE}-debian-${ARCH}"
-          docker push "ghcr.io/m-ahadi/runners:${RELEASE}-${ARCH}"
-          docker push "ghcr.io/m-ahadi/runners:${RELEASE}-debian-${ARCH}"
-          docker push "ghcr.io/m-ahadi/runners:${RELEASE}-distroless-${ARCH}"
 
   merge-manifests:
     needs: [check-release, build-and-push]
